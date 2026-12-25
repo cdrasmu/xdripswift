@@ -25,7 +25,6 @@ jobs:
             -workspace xdrip.xcworkspace \
             -scheme xdrip \
             -configuration Release \
-            -sdk iphoneos \
             -archivePath "$RUNNER_TEMP/xDrip4iOS.xcarchive" \
             archive \
             CODE_SIGNING_ALLOWED=NO \
