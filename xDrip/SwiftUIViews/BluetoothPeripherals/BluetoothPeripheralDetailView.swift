@@ -12,31 +12,67 @@ import SwiftUI
 struct BluetoothPeripheralDetailView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var state: BluetoothPeripheralDetailState
+    let watchManager: WatchManager?
 
     var body: some View {
+        let directWatch = state.directWatchSetup(using: watchManager)
+        let readingStatus = directWatch?.readingStatus
+        let watchConnection = if case .singleLink? = directWatch?.link, let readingStatus {
+            BluetoothPeripheralWatchStatus(readingStatus.at(.now))
+        } else {
+            nil as BluetoothPeripheralWatchStatus?
+        }
         List {
             // The connection banner identifies this section for every peripheral type.
             Section {
-                BluetoothPeripheralStatusBannerView(state: state)
+                if let watchConnection, let readingStatus {
+                    TimelineView(.periodic(from: .now, by: 10)) { timeline in
+                        let status = BluetoothPeripheralWatchStatus(readingStatus.at(timeline.date)) ?? watchConnection
+                        BluetoothConnectionStatusRow(
+                            title: status.fullStatusText, antenna: ConstantsDirectWatch.watchSymbol,
+                            tint: ConstantsDirectWatch.statusColor(for: status.readingStatus), elapsed: nil
+                        )
+                    }
                     .listRowInsets(ConstantsUI.bluetoothPeripheralStatusBannerRowInsets)
-                    .listRowBackground(state.connectionStatus.rowBackgroundColor)
-
-                Button(action: state.connectButtonTapped) {
-                    Text(state.connectButtonTitle)
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
+                } else {
+                    BluetoothPeripheralStatusBannerView(state: state)
+                        .listRowInsets(ConstantsUI.bluetoothPeripheralStatusBannerRowInsets)
+                        .listRowBackground(state.bluetoothAccessIsBlocked ? ConstantsUI.warningSectionBackgroundColor : state.connectionStatus.rowBackgroundColor)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(connectButtonTint)
-                .disabled(!state.connectButtonIsEnabled)
-                .listRowInsets(ConstantsUI.bluetoothPeripheralStatusButtonRowInsets)
-                .listRowBackground(state.connectionStatus.rowBackgroundColor)
+
+                if watchConnection == nil && !state.bluetoothAccessIsBlocked {
+                    Button(action: state.connectButtonTapped) {
+                        Text(state.connectButtonTitle)
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(connectButtonTint)
+                    .disabled(!state.connectButtonIsEnabled)
+                    .listRowInsets(ConstantsUI.bluetoothPeripheralStatusButtonRowInsets)
+                    .listRowBackground(state.connectionStatus.rowBackgroundColor)
+                }
             } footer: {
-                if let statusFooterText = state.statusFooterText {
+                if let watchConnection {
+                    if watchConnection.readingStatus != .connecting {
+                        Text(TextsDirectWatch.switchToPhoneForConnection)
+                            .foregroundStyle(ConstantsUI.listSectionFooterTextColor)
+                            .padding(.bottom, ConstantsUI.listSectionFooterBottomPadding)
+                    }
+                } else if let statusFooterText = state.statusFooterText {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         if let statusFooterSystemImage = state.statusFooterSystemImage {
                             Image(systemName: statusFooterSystemImage)
                                 .foregroundStyle(state.statusFooterSymbolColor)
+                        }
+
+                        if let readingStatus, readingStatus.isEnabled() {
+                            TimelineView(.periodic(from: .now, by: 10)) { timeline in
+                                let watchStatus = readingStatus.at(timeline.date)
+                                Image(systemName: ConstantsDirectWatch.watchSymbol)
+                                    .foregroundStyle(ConstantsDirectWatch.statusColor(for: watchStatus))
+                                    .accessibilityLabel(watchStatus.title)
+                            }
                         }
 
                         Text(statusFooterText)
@@ -49,7 +85,27 @@ struct BluetoothPeripheralDetailView: View {
             ForEach(state.sections) { section in
                 Section {
                     ForEach(section.rows) { row in
-                        BluetoothPeripheralDetailRowView(row: row)
+                        if watchConnection == nil || !row.showsPhoneConnectionDiagnostic {
+                            BluetoothPeripheralDetailRowView(row: row)
+                        }
+                    }
+                    if let directWatch, section.id == directWatch.sectionID, let link = directWatch.link {
+                        NavigationLink {
+                            switch link {
+                            case let .dualLink(context, diagnostics):
+                                DirectWatchDualLinkSetupView(context: context, diagnostics: diagnostics)
+                            case let .singleLink(readStatus, updateStandby, handoff, liveControls):
+                                DirectWatchSingleLinkSetupView(
+                                    readStatus: readStatus, updateStandby: updateStandby, handoff: handoff, liveControls: liveControls
+                                )
+                            }
+                        } label: {
+                            if let readingStatus {
+                                directWatchReadingStatusLabel(readingStatus)
+                            } else {
+                                Text(TextsDirectWatch.title)
+                            }
+                        }
                     }
                 } header: {
                     BluetoothPeripheralDetailSectionHeaderView(section: section)
@@ -98,11 +154,43 @@ struct BluetoothPeripheralDetailView: View {
             state.setSignalStrengthVisible(true)
         }
         .onDisappear { state.setSignalStrengthVisible(false) }
+        .onReceive(NotificationCenter.default.publisher(for: DirectWatchSettings.changed)) { _ in
+            state.refresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: DirectWatchSettings.statusChanged)) { _ in
+            if directWatch?.readingStatus != nil { state.refresh() }
+        }
         .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                state.refresh()
+            }
             state.updateSignalStrengthPolling(active: phase == .active)
         }
         .frame(maxWidth: UIDevice.current.userInterfaceIdiom == .pad ? 780 : .infinity)
         .frame(maxWidth: .infinity)
+    }
+
+    @MainActor private func directWatchReadingStatusLabel(_ readingStatus: DirectWatchDetailSetup.ReadingStatus) -> some View {
+        HStack {
+            Text(TextsDirectWatch.title)
+            Spacer()
+            if readingStatus.isEnabled() {
+                TimelineView(.periodic(from: .now, by: 10)) { timeline in
+                    let watchStatus = readingStatus.at(timeline.date)
+                    HStack(spacing: 7) {
+                        Image(systemName: ConstantsDirectWatch.watchSymbol)
+                            .font(.system(size: 16))
+                            .foregroundStyle(ConstantsDirectWatch.statusColor(for: watchStatus))
+                        Text(Texts_Common.enabled)
+                            .foregroundStyle(ConstantsAppColors.rowDetailText)
+                    }
+                    .accessibilityLabel("\(Texts_Common.enabled), \(watchStatus.title)")
+                }
+            } else {
+                Text(Texts_Common.disabled)
+                    .foregroundStyle(ConstantsAppColors.rowDetailText)
+            }
+        }
     }
 
     private var connectButtonTint: Color {
@@ -205,29 +293,22 @@ private struct BluetoothPeripheralStatusBannerView: View {
     @ObservedObject var state: BluetoothPeripheralDetailState
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
-            Image(systemName: state.connectionStatus.antennaSystemImage)
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(state.connectionStatus.tintColor)
-                .frame(width: 24)
-
-            Text(state.connectionStatus.fullStatusText)
-                .foregroundStyle(Color(.colorPrimary))
-
-            Spacer()
-
-            if let connectionWaitStartedAt = state.connectionWaitStartedAt {
-                HStack(spacing: 4) {
-                    Image(systemName: "clock")
-                        .accessibilityHidden(true)
-
-                    Text(connectionWaitStartedAt, style: .timer)
-                        .monospacedDigit()
-                }
-                    .foregroundStyle(Color(.colorSecondary))
+        if state.bluetoothAccessIsBlocked {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Color(.systemRed))
+                    .accessibilityHidden(true)
+                Text(Texts_BluetoothPeripheralView.bluetoothAccessNotEnabled)
+                    .font(.headline)
             }
+            .foregroundStyle(Color(.colorPrimary))
+            .padding(.vertical, 3)
+        } else {
+            BluetoothConnectionStatusRow(
+                title: state.connectionStatus.fullStatusText, antenna: state.connectionStatus.antennaSystemImage,
+                tint: state.connectionStatus.tintColor, elapsed: state.connectionWaitStartedAt.map { Text($0, style: .timer) }
+            )
         }
-        .padding(.vertical, 3)
     }
 }
 
@@ -270,6 +351,8 @@ struct BluetoothPeripheralTextEntryView: View {
     @State private var text: String
     @State private var validationMessage: String?
     @State private var hasSubmitted = false
+    @State private var showsNearbyDevices = true
+    @State private var pendingNearbyDevice: NearbyBluetoothDevices.Device?
 
     init(textEntry: BluetoothPeripheralTextEntry, close: @escaping () -> Void) {
         self.textEntry = textEntry
@@ -279,26 +362,49 @@ struct BluetoothPeripheralTextEntryView: View {
 
     var body: some View {
         Form {
-            if let message = textEntry.message {
+            if textEntry.nearbyDevicePicker != nil {
+                Section {
+                    Picker(Texts_BluetoothPeripheralView.addHeartbeat, selection: $showsNearbyDevices) {
+                        Text(Texts_BluetoothPeripheralView.nearbyDevices).tag(true)
+                        Text(Texts_BluetoothPeripheralView.manualDeviceEntry).tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                } footer: {
+                    if let message = textEntry.message {
+                        Text(message)
+                    }
+                }
+            } else if let message = textEntry.message {
                 Section {
                     Text(message)
                         .foregroundStyle(Color(.colorSecondary))
                 }
             }
 
-            Section {
-                TextField(textEntry.placeholder ?? "", text: $text)
-                    .keyboardType(textEntry.keyboardType)
-                    .textInputAutocapitalization(textEntry.textInputAutocapitalization)
-                    .autocorrectionDisabled()
-                    .submitLabel(.done)
-                    .onSubmit(submit)
-            }
+            // The scanner belongs to this tab and is released when leaving it.
+            if showsNearbyDevices, let picker = textEntry.nearbyDevicePicker {
+                NearbyBluetoothDevicesSection(excludedIDs: picker.excludedIDs) { device in
+                    guard !hasSubmitted, pendingNearbyDevice == nil else { return }
 
-            if let validationMessage {
+                    pendingNearbyDevice = device
+                }
+            } else {
                 Section {
-                    Text(validationMessage)
-                        .foregroundStyle(Color.red)
+                    TextField(textEntry.placeholder ?? "", text: $text)
+                        .keyboardType(textEntry.keyboardType)
+                        .textInputAutocapitalization(textEntry.textInputAutocapitalization)
+                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .onSubmit(submit)
+                }
+
+                if let validationMessage {
+                    Section {
+                        Text(validationMessage)
+                            .foregroundStyle(Color.red)
+                    }
                 }
             }
         }
@@ -313,12 +419,29 @@ struct BluetoothPeripheralTextEntryView: View {
                     .foregroundStyle(ConstantsAppColors.toolbarNeutralAction)
             }
 
-            ToolbarItem(placement: .confirmationAction) {
-                Button(textEntry.actionTitle, action: submit)
-                    .tint(ConstantsAppColors.toolbarAction)
-                    .disabled(!actionIsEnabled || hasSubmitted)
+            if textEntry.nearbyDevicePicker == nil || !showsNearbyDevices {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(textEntry.actionTitle, action: submit)
+                        .tint(ConstantsAppColors.toolbarAction)
+                        .disabled(!actionIsEnabled || hasSubmitted)
+                }
             }
         }
+        .modifier(ActionAlert(
+            title: pendingNearbyDevice.map { Texts_BluetoothPeripheralView.connectToNearbyDevice(named: $0.name) },
+            dismiss: { pendingNearbyDevice = nil }
+        ) {
+            ActionAlertButton(title: Texts_Common.Cancel, role: .cancel) { pendingNearbyDevice = nil }
+            ActionAlertButton(title: Texts_BluetoothPeripheralView.connect) {
+                guard !hasSubmitted, let device = pendingNearbyDevice, let picker = textEntry.nearbyDevicePicker else { return }
+
+                // Keep the selected UUID even if the scan results change while the alert is open.
+                hasSubmitted = true
+                pendingNearbyDevice = nil
+                picker.onPick(device)
+                close()
+            }
+        })
         .colorScheme(.dark)
     }
 

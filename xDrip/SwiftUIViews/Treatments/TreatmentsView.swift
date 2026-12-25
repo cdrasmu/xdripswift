@@ -15,12 +15,19 @@ struct TreatmentsView: View {
     // MARK: - private properties
 
     @StateObject private var viewModel: TreatmentsViewModel
+    @StateObject private var novoPenScan: NovoPenScanModel
+    @ObservedObject private var novoPenDevices: NovoPenDevicesModel
     @State private var treatmentEditorState: TreatmentEditorState?
 
     // MARK: - initialization
 
-    init(coreDataManager: CoreDataManager) {
+    init(coreDataManager: CoreDataManager, novoPenDevices: NovoPenDevicesModel) {
+        self.novoPenDevices = novoPenDevices
         _viewModel = StateObject(wrappedValue: TreatmentsViewModel(coreDataManager: coreDataManager))
+        _novoPenScan = StateObject(wrappedValue: NovoPenScanModel(importer: NovoPenDoseImporter(coreDataManager: coreDataManager),
+                                                                 read: {
+            try await NovoPenScanModel.nfcRead(isKnown: $0, rejectedPenMessage: Texts_NovoPen.unregisteredPen)
+        }))
     }
 
     // MARK: - SwiftUI views
@@ -28,6 +35,10 @@ struct TreatmentsView: View {
     var body: some View {
         TreatmentsListView(
             viewModel: viewModel,
+            isScanningNovoPen: novoPenScan.isScanning,
+            onScanNovoPen: NovoPenDevicesModel.canScan && !novoPenDevices.pens.isEmpty
+                ? { Task { await novoPenScan.scan() } }
+                : nil,
             onAddTreatment: {
                 treatmentEditorState = .add
             },
@@ -35,6 +46,10 @@ struct TreatmentsView: View {
                 treatmentEditorState = .edit(treatment)
             }
         )
+        .sheet(item: $novoPenScan.review) { review in
+            NovoPenImportScanView(review: review) { novoPenScan.confirmReview(importing: $0) }
+        }
+        .modifier(NovoPenResultAlert(scan: novoPenScan))
         .sheet(item: $treatmentEditorState) { editorState in
             TreatmentEditorContainerView(
                 coreDataManager: viewModel.coreDataManager,
@@ -57,10 +72,13 @@ struct TreatmentsListView: View {
 
     @ObservedObject var viewModel: TreatmentsViewModel
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showScrollToTopButton = false
     private let topScrollAnchorID = "treatmentsTop"
     private let scrollToTopButtonThresholdIndex = 4
 
+    let isScanningNovoPen: Bool
+    let onScanNovoPen: (() -> Void)?
     let onAddTreatment: () -> Void
     let onSelectTreatment: (TreatmentSnapshot) -> Void
 
@@ -113,6 +131,19 @@ struct TreatmentsListView: View {
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
                     OnlineHelpButton(topic: .treatments)
 
+                    if let onScanNovoPen {
+                        Button(action: onScanNovoPen) {
+                            if isScanningNovoPen {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "wave.3.forward.circle")
+                            }
+                        }
+                        .accessibilityLabel(Texts_NovoPen.scanPen)
+                        .tint(ConstantsAppColors.toolbarAction)
+                        .disabled(isScanningNovoPen)
+                    }
+
                     Button(action: onAddTreatment) {
                         Image(systemName: "plus")
                     }
@@ -120,6 +151,17 @@ struct TreatmentsListView: View {
                 }
             }
             .onAppear {
+                viewModel.initializeViewIfNeeded()
+            }
+            .onChange(of: scenePhase) { phase in
+                if phase == .active {
+                    viewModel.initializeViewIfNeeded()
+                }
+            }
+            // Also advance the date if the Treatments tab stays open across midnight.
+            .onReceive(
+                NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)
+            ) { _ in
                 viewModel.initializeViewIfNeeded()
             }
             .onReceive(
@@ -232,6 +274,9 @@ struct TreatmentsListView: View {
 
 /// Persistent top controls for date selection and treatment filters.
 private struct TreatmentsControlsCard: View {
+    @AppStorage(UserDefaults.Key.smallBolusTreatmentThreshold.rawValue)
+    private var smallBolusTreatmentThreshold = ConstantsGlucoseChart.defaultSmallBolusTreatmentThreshold
+
     @ObservedObject var viewModel: TreatmentsViewModel
 
     var body: some View {
@@ -267,15 +312,18 @@ private struct TreatmentsControlsCard: View {
                         viewModel.toggleBolusFilter()
                     }
 
-                    TreatmentFilterChip(
-                        systemImage: GlucoseChartTreatmentStyle.bolusSymbol,
-                        tintColor: ConstantsGlucoseChart.bolusTreatmentColor,
-                        isSelected: viewModel.showSmallBolusTreatments,
-                        isEnabled: viewModel.showBolusTreatments,
-                        symbolScale: .medium,
-                        symbolFont: .system(size: TreatmentFilterLayout.symbolSize * GlucoseChartTreatmentStyle.smallBolusScale, weight: .regular)
-                    ) {
-                        viewModel.toggleSmallBolusFilter()
+                    // With no threshold there are no small boluses to filter.
+                    if smallBolusTreatmentThreshold > 0 {
+                        TreatmentFilterChip(
+                            systemImage: GlucoseChartTreatmentStyle.bolusSymbol,
+                            tintColor: ConstantsGlucoseChart.bolusTreatmentColor,
+                            isSelected: viewModel.showSmallBolusTreatments,
+                            isEnabled: viewModel.showBolusTreatments,
+                            symbolScale: .medium,
+                            symbolFont: .system(size: TreatmentFilterLayout.symbolSize * GlucoseChartTreatmentStyle.smallBolusScale, weight: .regular)
+                        ) {
+                            viewModel.toggleSmallBolusFilter()
+                        }
                     }
 
                     TreatmentFilterChip(
@@ -293,6 +341,15 @@ private struct TreatmentsControlsCard: View {
                     ) {
                         viewModel.toggleBgCheckFilter()
                     }
+
+                    TreatmentFilterChip(
+                        systemImage: TreatmentType.Ketones.iconSystemName,
+                        tintColor: TreatmentType.Ketones.iconColor,
+                        isSelected: viewModel.showKetoneTreatments
+                    ) {
+                        viewModel.toggleKetoneFilter()
+                    }
+                    .accessibilityLabel(Texts_TreatmentsView.ketones)
 
                     TreatmentFilterChip(
                         systemImage: GlucoseChartTreatmentStyle.noteSymbol,
@@ -386,6 +443,18 @@ private struct TreatmentRowView: View {
     private var treatmentTitleView: Text {
         var title = Text(treatment.typeText)
             .foregroundColor(Color(.colorPrimary))
+
+        if treatment.isNovoPenDose {
+            let syringe = Text(Image(systemName: "syringe"))
+                .font(.footnote)
+                .foregroundColor(Color(.colorSecondary))
+            title = Text("\(title) \(syringe)")
+        } else if treatment.isMeterReading {
+            let meter = Text(Image("glucose-meter", label: Text(CareSensDual.name)))
+                .font(.footnote)
+                .foregroundColor(Color(.colorSecondary))
+            title = Text("\(title) \(meter)")
+        }
 
         if let secondaryText = treatment.secondaryText {
             let separator = treatment.treatmentType == .Note ? ": " : " "

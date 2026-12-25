@@ -19,7 +19,7 @@ struct GlucoseChartDataSet {
     let bgReadingDates: [Date]
     let seriesIdentifier: String
     let lineColor: Color?
-    let pointColor: Color?
+    var pointColor: Color?
     let lineWidth: Double
     let dash: [CGFloat]
     let showLine: Bool
@@ -112,6 +112,22 @@ struct GlucoseChartState {
     var backgroundBands: [GlucoseChartBackgroundBand]? = nil
     var overlayWindowStartDate: Date? = nil
     var overlayWindowEndDate: Date? = nil
+    var liveSmoothedReadingDate: Date? = nil
+
+    func displayingOriginalReadings(peekColor: Color?, overlay: Bool) -> Self {
+        guard let index = additionalBgReadingDataSets.firstIndex(where: { $0.seriesIdentifier == "original" }) else { return self }
+
+        // Keep the processed readings in the source state for the panned headline.
+        var display = self
+        if let peekColor {
+            display.bgReadingValues = []
+            display.bgReadingDates = []
+            display.additionalBgReadingDataSets[index].pointColor = peekColor
+        } else if !overlay {
+            display.additionalBgReadingDataSets.remove(at: index)
+        }
+        return display
+    }
 
     static func empty(startDate: Date, endDate: Date) -> GlucoseChartState {
         GlucoseChartState(
@@ -136,7 +152,7 @@ struct GlucoseChartState {
 /// Bucketed treatment and basal points in the form expected by `GlucoseChartView`.
 ///
 /// Each dose type has one series. Marker size is interpolated from its value by the renderer,
-/// while cached labels retain the existing visibility policy.
+/// and the renderer applies the selected bolus and carb thresholds to cached labels.
 struct GlucoseChartTreatmentPoints {
 
     var boluses: [GlucoseChartTreatmentPoint] = []
@@ -198,13 +214,15 @@ struct GlucoseChartTreatmentPoint: Identifiable, Hashable {
     let date: Date
     let yValue: Double
     let treatmentValue: Double
+    let includesInYAxis: Bool
     let label: String?
     let notes: String?
 
-    init(date: Date, yValue: Double, treatmentValue: Double, label: String?, notes: String?, idPrefix: String) {
+    init(date: Date, yValue: Double, treatmentValue: Double, label: String?, notes: String?, idPrefix: String, includesInYAxis: Bool = true) {
         self.date = date
         self.yValue = yValue
         self.treatmentValue = treatmentValue
+        self.includesInYAxis = includesInYAxis
         self.label = label
         self.notes = notes
         self.id = "\(idPrefix)-\(date.timeIntervalSince1970)-\(treatmentValue)-\(yValue)"
@@ -245,6 +263,11 @@ enum GlucoseChartTreatmentStyle {
     /// to the endpoint size. The actual dose and its label are never clamped.
     static let bolusSymbolSizing = GlucoseChartTreatmentSizeRange(minimumValue: 0.5, maximumValue: 10, minimumSize: 9, maximumSize: 30)
     static let carbsSymbolSizing = GlucoseChartTreatmentSizeRange(minimumValue: 5, maximumValue: 70, minimumSize: 9, maximumSize: 30)
+
+    /// Small Doses uses larger minimum markers and narrower dose ranges. Higher amounts use the maximum size.
+    static let smallDoseBolusSymbolSizing = GlucoseChartTreatmentSizeRange(minimumValue: 0.1, maximumValue: 2.0, minimumSize: 14, maximumSize: 26)
+    static let smallDoseCarbsSymbolSizing = GlucoseChartTreatmentSizeRange(minimumValue: 1, maximumValue: 50, minimumSize: 14, maximumSize: 28)
+
     static let treatmentSymbolSize3h = 18.0
     static let treatmentSymbolSize6h = 15.5
     static let treatmentSymbolSize12h = 13.5

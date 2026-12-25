@@ -174,7 +174,7 @@ class BluetoothPeripheralManager: NSObject {
                         _ = m5StackBluetoothTransmitter.writeBgReadingInfo(bgReading: bgReadingToSend[0])
                     }
                     
-                case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .DexcomG7Type, .MedtrumTouchCareNanoType:
+                case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .Libre2Gen2Type, .Libre3Type, .DexcomG7Type, .MedtrumTouchCareNanoType:
                     // cgm's don't receive reading, they send it
                     break
                     
@@ -211,7 +211,12 @@ class BluetoothPeripheralManager: NSObject {
 
         blePeripheral.shouldconnect = enabled
         blePeripheral.hasConnectedSinceActivation = false
-        coreDataManager.saveChanges()
+        if bluetoothPeripheral is Libre3 {
+            // Persist the user's choice to disk before a force-close can interrupt the parent save.
+            coreDataManager.saveChangesSynchronously()
+        } else {
+            coreDataManager.saveChanges()
+        }
         connectionPresentationChanged()
     }
 
@@ -333,13 +338,20 @@ class BluetoothPeripheralManager: NSObject {
                         }
                     }
                     
-                case .Libre2Type:
+                case .Libre3Type:
+                    if let libre3 = bluetoothPeripheral as? Libre3, let delegate = cgmTransmitterDelegate {
+                        let serial = libre3.blePeripheral.sensorSerialNumber ?? ""
+                        let record = (try? Libre3CredentialStore().load(serial: serial)) ?? .unavailable(serial: serial)
+                        newTransmitter = CGMLibre3Transmitter(address: libre3.blePeripheral.address, name: libre3.blePeripheral.name, record: record, bluetoothTransmitterDelegate: self, libreDelegate: self, cgmDelegate: delegate)
+                    }
+
+                case .Libre2Type, .Libre2Gen2Type:
                     
                     if let libre2 = bluetoothPeripheral as? Libre2 {
                         
                         if let cgmTransmitterDelegate = cgmTransmitterDelegate  {
                             
-                            newTransmitter = CGMLibre2Transmitter(address: libre2.blePeripheral.address, name: libre2.blePeripheral.name, bluetoothTransmitterDelegate: self, cGMLibre2TransmitterDelegate: self, sensorSerialNumber: libre2.blePeripheral.sensorSerialNumber, cGMTransmitterDelegate: cgmTransmitterDelegate, nonFixedSlopeEnabled: libre2.blePeripheral.nonFixedSlopeEnabled, webOOPEnabled: libre2.blePeripheral.webOOPEnabled)
+                            newTransmitter = CGMLibre2Transmitter(address: libre2.blePeripheral.address, name: libre2.blePeripheral.name, bluetoothTransmitterDelegate: self, cGMLibre2TransmitterDelegate: self, sensorSerialNumber: libre2.blePeripheral.sensorSerialNumber, cGMTransmitterDelegate: cgmTransmitterDelegate, nonFixedSlopeEnabled: libre2.blePeripheral.nonFixedSlopeEnabled, webOOPEnabled: libre2.blePeripheral.webOOPEnabled, usesGen2: libre2.usesGen2, patchInfo: libre2.patchInfo)
                             
                         } else {
                             
@@ -456,9 +468,11 @@ class BluetoothPeripheralManager: NSObject {
                     return .MiaoMiaoType
                 }
                 
-            case .Libre2Type:
-                if bluetoothTransmitter is CGMLibre2Transmitter {
-                    return .Libre2Type
+            case .Libre3Type:
+                if bluetoothTransmitter is CGMLibre3Transmitter { return .Libre3Type }
+            case .Libre2Type, .Libre2Gen2Type:
+                if let transmitter = bluetoothTransmitter as? CGMLibre2Transmitter {
+                    return transmitter.usesGen2 ? .Libre2Gen2Type : .Libre2Type
                 }
                 
             case .Libre3HeartBeatType:
@@ -496,10 +510,11 @@ class BluetoothPeripheralManager: NSObject {
     }
 
     /// - parameters:
-    ///     - transmitterId : only for transmitter types that need it (at the moment only Dexcom)
+    ///     - transmitterId: the identifier or name for device types that require one
+    ///     - selectedPeripheralID: the UUID of a device selected in the nearby heartbeat picker
     ///     - dexcomG6BluetoothSlot: the role to use when creating a temporary G6 transmitter
     ///     - bluetoothTransmitterDelegate : if not nil then this bluetoothTransmitterDelegate will be used when creating bluetoothTransmitter, otherwise self is used
-    public func createNewTransmitter(type: BluetoothPeripheralType, transmitterId: String?, dexcomG6BluetoothSlot: DexcomG6BluetoothSlot, dexcomConfiguration: DexcomAddConfiguration? = nil, bluetoothTransmitterDelegate: BluetoothTransmitterDelegate?) -> BluetoothTransmitter {
+    public func createNewTransmitter(type: BluetoothPeripheralType, transmitterId: String?, selectedPeripheralID: UUID?, dexcomG6BluetoothSlot: DexcomG6BluetoothSlot, dexcomConfiguration: DexcomAddConfiguration? = nil, bluetoothTransmitterDelegate: BluetoothTransmitterDelegate?) -> BluetoothTransmitter {
         
         switch type {
             
@@ -531,7 +546,12 @@ class BluetoothPeripheralManager: NSObject {
             
             return CGMMiaoMiaoTransmitter(address: nil, name: nil, bluetoothTransmitterDelegate: bluetoothTransmitterDelegate ?? self, cGMMiaoMiaoTransmitterDelegate: self, cGMTransmitterDelegate: cgmTransmitterDelegate,  sensorSerialNumber: nil, webOOPEnabled: nil, nonFixedSlopeEnabled: nil)
 
-        case .Libre2Type:
+        case .Libre3Type:
+            guard let delegate = cgmTransmitterDelegate else { fatalError("Missing CGM delegate") }
+            let record = (try? Libre3CredentialStore().pending()) ?? .unavailable(serial: "")
+            return CGMLibre3Transmitter(address: record.peripheralID, name: nil, record: record, bluetoothTransmitterDelegate: bluetoothTransmitterDelegate ?? self, libreDelegate: self, cgmDelegate: delegate)
+
+        case .Libre2Type, .Libre2Gen2Type:
             
             guard let cgmTransmitterDelegate = cgmTransmitterDelegate else {
                 fatalError("in createNewTransmitter, Libre2Type, cgmTransmitterDelegate is nil")
@@ -545,7 +565,7 @@ class BluetoothPeripheralManager: NSObject {
                 fatalError("in createNewTransmitter, type Libre2HeartBeatType, transmitterId is nil")
             }
             
-            return Libre3HeartBeatBluetoothTransmitter(address: nil, name: nil, transmitterID: transmitterId, bluetoothTransmitterDelegate: bluetoothTransmitterDelegate ?? self)
+            return Libre3HeartBeatBluetoothTransmitter(address: nil, name: nil, transmitterID: transmitterId, bluetoothTransmitterDelegate: bluetoothTransmitterDelegate ?? self, selectedPeripheralID: selectedPeripheralID)
 
         case .DexcomG7HeartBeatType:
             
@@ -692,13 +712,11 @@ class BluetoothPeripheralManager: NSObject {
             transmitter.prepareForRelease()
             // then request a clean disconnect
             transmitter.disconnect()
-            // perform the ARC release on the next main runloop tick to avoid racing CB callbacks
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) { [weak self] in
-                guard let self = self else { return }
-                // The arrays may have shifted after deleting a device. Release only the
-                // transmitter that was prepared above, never the new occupant of its old index.
-                guard let currentIndex = self.bluetoothTransmitters.firstIndex(where: { $0 === transmitter }) else { return }
-                self.bluetoothTransmitters[currentIndex] = nil
+            // Free the slot before a pairing flow asks for the replacement. Retain the
+            // old transmitter briefly so its queued Core Bluetooth cleanup can finish.
+            bluetoothTransmitters[index] = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) {
+                withExtendedLifetime(transmitter) {}
             }
         }
         
@@ -872,9 +890,23 @@ class BluetoothPeripheralManager: NSObject {
                         
                     }
                     
-                case .Libre2Type:
+                case .Libre3Type:
+                    if let libre3 = blePeripheral.libre3 {
+                        blePeripheralFound = true
+                        let index = insertInBluetoothPeripherals(bluetoothPeripheral: libre3)
+                        let serial = blePeripheral.sensorSerialNumber ?? ""
+                        let record = (try? Libre3CredentialStore().load(serial: serial)) ?? .unavailable(serial: serial)
+                        if blePeripheral.shouldconnect {
+                            bluetoothTransmitters.insert(CGMLibre3Transmitter(address: blePeripheral.address, name: blePeripheral.name, record: record, bluetoothTransmitterDelegate: self, libreDelegate: self, cgmDelegate: cgmTransmitterDelegate), at: index)
+                            currentCgmTransmitterAddress = blePeripheral.address
+                        } else {
+                            bluetoothTransmitters.insert(nil, at: index)
+                        }
+                    }
+
+                case .Libre2Type, .Libre2Gen2Type:
                     
-                    if let libre2 = blePeripheral.libre2 {
+                    if let libre2 = blePeripheral.libre2, libre2.bluetoothPeripheralType() == bluetoothPeripheralType {
                         
                         blePeripheralFound = true
                         
@@ -885,7 +917,7 @@ class BluetoothPeripheralManager: NSObject {
                             
                             // create an instance of CGMLibre2Transmitter, CGMLibre2Transmitter will automatically try to connect to the Bubble with the address that is stored in bubble
                             // add it to the array of bluetoothTransmitters
-                            bluetoothTransmitters.insert(CGMLibre2Transmitter(address: libre2.blePeripheral.address, name: libre2.blePeripheral.name, bluetoothTransmitterDelegate: self, cGMLibre2TransmitterDelegate: self, sensorSerialNumber: libre2.blePeripheral.sensorSerialNumber, cGMTransmitterDelegate: cgmTransmitterDelegate, nonFixedSlopeEnabled: libre2.blePeripheral.nonFixedSlopeEnabled, webOOPEnabled: libre2.blePeripheral.webOOPEnabled), at: index)
+                            bluetoothTransmitters.insert(CGMLibre2Transmitter(address: libre2.blePeripheral.address, name: libre2.blePeripheral.name, bluetoothTransmitterDelegate: self, cGMLibre2TransmitterDelegate: self, sensorSerialNumber: libre2.blePeripheral.sensorSerialNumber, cGMTransmitterDelegate: cgmTransmitterDelegate, nonFixedSlopeEnabled: libre2.blePeripheral.nonFixedSlopeEnabled, webOOPEnabled: libre2.blePeripheral.webOOPEnabled, usesGen2: libre2.usesGen2, patchInfo: libre2.patchInfo), at: index)
                             
                             // if Libre2Type is of type CGM, then assign the address to currentCgmTransmitterAddress, there shouldn't be any other bluetoothPeripherals of type .CGM with shouldconnect = true
                             if bluetoothPeripheralType.category() == .CGM {
@@ -1154,7 +1186,7 @@ class BluetoothPeripheralManager: NSObject {
                     bluetoothPeripheral.blePeripheral.parameterUpdateNeededAtNextConnect = true
                 }
              
-            case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .Libre3HeartBeatType, .DexcomG7HeartBeatType, .OmniPodHeartBeatType, .DexcomG7Type, .MedtrumTouchCareNanoType:
+            case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .Libre2Gen2Type, .Libre3Type, .Libre3HeartBeatType, .DexcomG7HeartBeatType, .OmniPodHeartBeatType, .DexcomG7Type, .MedtrumTouchCareNanoType:
 
                 // nothing to check
                 break
@@ -1240,18 +1272,25 @@ extension BluetoothPeripheralManager: BluetoothPeripheralManaging {
         
     }
     
-    func startScanningForNewDevice(type: BluetoothPeripheralType, transmitterId: String?, dexcomG6BluetoothSlot: DexcomG6BluetoothSlot, dexcomConfiguration: DexcomAddConfiguration?, bluetoothTransmitterDelegate: BluetoothTransmitterDelegate?, callBackForScanningResult: ((BluetoothTransmitter.startScanningResult) -> Void)?, callback: @escaping (BluetoothPeripheral) -> Void)  {
-        
+    func startScanningForNewDevice(type: BluetoothPeripheralType, transmitterId: String?, selectedPeripheralID: UUID?, dexcomG6BluetoothSlot: DexcomG6BluetoothSlot, dexcomConfiguration: DexcomAddConfiguration?, libre2Pairing: Libre2NFCSetupPairing?, bluetoothTransmitterDelegate: BluetoothTransmitterDelegate?, callBackForScanningResult: ((BluetoothTransmitter.startScanningResult) -> Void)?, callback: @escaping (BluetoothPeripheral) -> Void)  {
+        if tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral is CGMLibre2Transmitter {
+            stopScanningForNewDevice()
+        }
+
         callBackAfterDiscoveringDevice = callback
         
         // create a temporary transmitter of requested type
-        let newBluetoothTranmsitter = createNewTransmitter(type: type, transmitterId: transmitterId, dexcomG6BluetoothSlot: dexcomG6BluetoothSlot, dexcomConfiguration: dexcomConfiguration, bluetoothTransmitterDelegate: bluetoothTransmitterDelegate ?? self)
+        let newBluetoothTranmsitter = createNewTransmitter(type: type, transmitterId: transmitterId, selectedPeripheralID: selectedPeripheralID, dexcomG6BluetoothSlot: dexcomG6BluetoothSlot, dexcomConfiguration: dexcomConfiguration, bluetoothTransmitterDelegate: bluetoothTransmitterDelegate ?? self)
         
         // assign transmitterTypeBeingScannedFor, will be needed in case tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral is being recreated (search for transmitterTypeBeingScannedFor in BluetoothPeripheralManager+BluetoothTransmitterDelegate
         transmitterTypeBeingScannedFor = type
         
         tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral = newBluetoothTranmsitter
         
+        if let libre2Pairing, let transmitter = newBluetoothTranmsitter as? CGMLibre2Transmitter {
+            transmitter.prepareForBLEConnection(pairing: libre2Pairing)
+        }
+
         // start scanning
         let scanningResult = newBluetoothTranmsitter.startScanning()
         
@@ -1273,6 +1312,11 @@ extension BluetoothPeripheralManager: BluetoothPeripheralManaging {
         if let tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral = tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral {
             
             tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral.stopScanning()
+            if tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral is CGMLibre3Transmitter ||
+                tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral is CGMLibre2Transmitter {
+                tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral.disconnectAndForget()
+                tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral.prepareForRelease()
+            }
             
             self.tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral = nil
             

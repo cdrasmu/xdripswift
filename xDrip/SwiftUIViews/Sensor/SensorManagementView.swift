@@ -35,6 +35,8 @@ struct SensorManagementView: View {
     @State private var showingSensorDetails = false
     @State private var showingNoSensorCodeConfirmation = false
     @State private var showingCalibrationStatusDetails = false
+    @State private var showingExpiredTransmitterAlert = false
+    @State private var expiredTransmitterIsAnubis = false
     @State private var sensorNoiseSensitivity = UserDefaults.standard.sensorNoiseSensitivity
     @State private var persistentNoise: Double?
     @State private var persistentNoiseSensorID: String?
@@ -55,6 +57,7 @@ struct SensorManagementView: View {
                 currentBgDisplay: state.currentBgDisplay,
                 readiness: state.calibrationReadiness,
                 isMgDl: isMgDl,
+                allowableBgRange: state.allowableCalibrationBgRange,
                 onSubmitCalibration: onSubmitCalibration,
                 onCalibrationSaved: {}
             )
@@ -226,10 +229,9 @@ struct SensorManagementView: View {
             .navigationTitle(Texts_HomeView.sensorManagementTitle)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button(Texts_Common.Cancel, action: {
+                    SheetCloseButton {
                         self.presentationMode.wrappedValue.dismiss()
-                    })
-                    .foregroundStyle(ConstantsAppColors.toolbarNeutralAction)
+                    }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     OnlineHelpButton(topic: .sensorManagement)
@@ -260,6 +262,11 @@ struct SensorManagementView: View {
             if let transmitterCalibrationStatus = state.transmitterCalibrationStatus {
                 Text(calibrationStatusText(transmitterCalibrationStatus))
             }
+        }
+        .alert(Texts_HomeView.sensorManagementTransmitterExpiredTitle, isPresented: $showingExpiredTransmitterAlert) {
+            Button(Texts_Common.Ok, role: .cancel) {}
+        } message: {
+            Text(expiredTransmitterMessage)
         }
         .alert(Texts_Common.warning, isPresented: $showingStopConfirmation) {
             Button(Texts_Common.Cancel, role: .cancel) {}
@@ -310,6 +317,7 @@ struct SensorManagementView: View {
                 currentBgDisplay: state.currentBgDisplay,
                 readiness: state.calibrationReadiness,
                 isMgDl: isMgDl,
+                allowableBgRange: state.allowableCalibrationBgRange,
                 onSubmitCalibration: onSubmitCalibration,
                 onCalibrationSaved: {
                     refreshView.toggle()
@@ -375,6 +383,12 @@ struct SensorManagementView: View {
     }
 
     private func handleStartTap() {
+        if let isAnubis = expiredDexcomG6TransmitterIsAnubis() {
+            expiredTransmitterIsAnubis = isAnubis
+            showingExpiredTransmitterAlert = true
+            return
+        }
+
         let state = currentState()
 
         if state.needsSensorStartTime {
@@ -385,6 +399,32 @@ struct SensorManagementView: View {
             onStartSensor(SensorStartRequest(startDate: Date()))
             refreshView.toggle()
         }
+    }
+
+    private var expiredTransmitterMessage: String {
+        guard expiredTransmitterIsAnubis else {
+            return Texts_HomeView.sensorManagementTransmitterExpiredMessage
+        }
+
+        return Texts_HomeView.sensorManagementTransmitterExpiredMessage
+            + "\n\n"
+            + Texts_HomeView.sensorManagementAnubisRestartSuggestion
+    }
+
+    /// G5 shares this transmitter class, so its sensor-code requirement identifies the native G6 path.
+    /// Returns whether an expired transmitter is Anubis, or nil when the check does not apply.
+    private func expiredDexcomG6TransmitterIsAnubis() -> Bool? {
+        guard let transmitter = transmitterProvider() as? CGMG5Transmitter,
+              transmitter.needsSensorStartCode(),
+              let transmitterStartDate = transmitter.transmitterStartDate else { return nil }
+
+        let expiryDays = transmitter.isAnubis
+            ? ConstantsMaster.transmitterExpiryDaysDexcomG6Anubis
+            : ConstantsMaster.transmitterExpiryDaysDexcomG5G6
+        let expiryDate = transmitterStartDate.addingTimeInterval(TimeInterval(days: expiryDays))
+        guard Date() >= expiryDate else { return nil }
+
+        return transmitter.isAnubis
     }
 
     private func submitStartSensorCode(_ codeToSubmit: String, sensorLabel: DexcomG6SensorLabel?) {
@@ -545,7 +585,9 @@ struct SensorManagementView: View {
         let transmitterType = transmitter?.cgmTransmitterType()
         let dexcomG7 = transmitterType == .dexcomG7 ? dexcomG7Provider() : nil
         let sensorDescription: String
-        if activeSensor != nil {
+        if let libre3 = transmitter as? CGMLibre3Transmitter {
+            sensorDescription = libre3.productName
+        } else if activeSensor != nil {
             sensorDescription = UserDefaults.standard.activeSensorDescription ?? Texts_HomeView.sensor
         } else if let dexcomG7 {
             // A G7-family sensor manages its own session. Before the first usable glucose creates
@@ -561,7 +603,7 @@ struct SensorManagementView: View {
             sensorDescription = Texts_HomeView.sensorManagementNoSensor
         }
         let startDate = activeSensor?.startDate
-        let maxSensorAgeInDays = UserDefaults.standard.activeSensorMaxSensorAgeInDays ?? transmitter?.maxSensorAgeInDays() ?? 0
+        let maxSensorAgeInDays = transmitter?.maxSensorAgeInDays() ?? 0
 
         let sensorType = transmitterType?.sensorType()
         let dexcomConnectionMode: DexcomConnectionMode?
@@ -579,7 +621,7 @@ struct SensorManagementView: View {
 
         switch sensorType {
         case .Libre:
-            warmupMinutes = ConstantsMaster.minimumSensorWarmUpRequiredInMinutes
+            warmupMinutes = transmitter?.sensorWarmupDurationInMinutes() ?? ConstantsMaster.minimumSensorWarmUpRequiredInMinutes
         case .Dexcom:
             if transmitterType == .dexcomG7 {
                 warmupMinutes = ConstantsMaster.minimumSensorWarmUpRequiredInMinutesDexcomG7
@@ -594,7 +636,7 @@ struct SensorManagementView: View {
 
         let elapsedMinutes = startDate.map { Double(Calendar.current.dateComponents([.minute], from: $0, to: Date()).minute ?? 0) }
         let remainingMinutes = (elapsedMinutes != nil && maxSensorAgeInDays > 0) ? ((maxSensorAgeInDays * 24 * 60) - (elapsedMinutes ?? 0)) : nil
-        let expiryDate = startDate.map { $0.addingTimeInterval(TimeInterval(days: maxSensorAgeInDays)) }
+        let expiryDate = SensorExpirySnapshot.expiryDate(startDate: startDate, lifetimeDays: maxSensorAgeInDays)
 
         let warmupReadyTimeString: String?
         if let startDate = startDate, let warmupMinutes = warmupMinutes, let elapsedMinutes = elapsedMinutes, elapsedMinutes < warmupMinutes {
@@ -852,6 +894,7 @@ struct SensorManagementView: View {
                 SensorManagementEnteredBgValue(rawValue: displayEditableBgValue($0.finalValue), valueInMgDl: $0.finalValue)
             },
             calibrationReadiness: calibrationReadiness,
+            allowableCalibrationBgRange: CalibrationInput.range(for: transmitter),
             currentCalibration: currentCalibration,
             calibrationHistory: calibrationHistory
         )
@@ -1090,6 +1133,7 @@ private struct SensorManagementState {
     let noiseState: SensorNoiseState
     let currentBgDisplay: SensorManagementEnteredBgValue?
     let calibrationReadiness: CalibrationReadiness
+    let allowableCalibrationBgRange: ClosedRange<Double>
     let currentCalibration: SensorManagementCalibrationDisplay?
     let calibrationHistory: [SensorManagementCalibrationDisplay]
 }

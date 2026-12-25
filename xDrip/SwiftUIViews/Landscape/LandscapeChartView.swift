@@ -54,6 +54,7 @@ final class LandscapeChartStateModel: ObservableObject {
     private let nightscoutSyncManager: NightscoutSyncManager
     private let statisticsManager: StatisticsManager
     private var activeLoadID = UUID()
+    private var snapshotGeneration = 0
     private var cachedSnapshots: [LandscapeSnapshotCacheKey: LandscapeDaySnapshot] = [:]
     private var prefetchingSnapshots = Set<LandscapeSnapshotCacheKey>()
     // Each temporary manager must remain alive until its asynchronous chart request completes.
@@ -70,7 +71,7 @@ final class LandscapeChartStateModel: ObservableObject {
         self.coreDataManager = coreDataManager
         self.nightscoutSyncManager = nightscoutSyncManager
         statisticsManager = StatisticsManager(coreDataManager: coreDataManager)
-        showsAIDCharts = UserDefaults.standard.dataFlowPolicy.showsAIDData
+        showsAIDCharts = UserDefaults.standard.dataFlowPolicy.aidAnalyticsSource != nil
         comparisonPeriod = LandscapeComparisonPeriod(rawValue: UserDefaults.standard.landscapeComparisonDays) ?? .sevenDays
 
         refresh()
@@ -116,7 +117,14 @@ final class LandscapeChartStateModel: ObservableObject {
         }
     }
 
-    func refresh() {
+    func refresh(afterBackground: Bool = false) {
+        if afterBackground {
+            // Adjacent days may also have changed while the chart was in the background.
+            cachedSnapshots.removeAll()
+            prefetchingSnapshots.removeAll()
+            snapshotGeneration &+= 1
+        }
+
         startLoad(referenceDate: selectedDate, forceResetChart: true)
     }
 
@@ -184,12 +192,13 @@ final class LandscapeChartStateModel: ObservableObject {
     }
 
     private func buildSnapshot(cacheKey: LandscapeSnapshotCacheKey, forceResetChart: Bool, completion: @escaping (LandscapeDaySnapshot) -> Void) {
+        let generation = snapshotGeneration
         var loadedChartState: GlucoseChartState?
         var loadedAnalytics: StatisticsManager.LandscapeAnalytics?
 
         // Commit every visible series together so date navigation never shows mixed days.
         let completeIfReady: () -> Void = { [weak self] in
-            guard self != nil,
+            guard self?.snapshotGeneration == generation,
                   let loadedChartState,
                   let loadedAnalytics else { return }
 
@@ -310,6 +319,24 @@ struct LandscapeChartView: View {
     @ObservedObject var stateModel: LandscapeChartStateModel
     let presentation: Presentation
 
+    @AppStorage(UserDefaults.Key.showTreatmentsOnChart.rawValue) private var hidesTreatments = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var localTherapy = TherapyChartSeries()
+    @State private var localTherapyDate: Date?
+    @State private var therapyRevision = 0
+
+    private var usesLocalIOB: Bool { UserDefaults.standard.dataFlowPolicy.externalIOBSource == nil }
+    private var usesLocalCOB: Bool { UserDefaults.standard.dataFlowPolicy.externalCOBSource == nil }
+    // Never combine a previous day's local curves with a newly committed AGP snapshot.
+    private var displayedLocalTherapy: TherapyChartSeries {
+        localTherapyDate == stateModel.displayedDate ? localTherapy : TherapyChartSeries()
+    }
+    private var therapyRequestKey: String {
+        // Extend today's curves on the existing glucose refresh without adding a timer.
+        let latestGlucose = stateModel.chartState.bgReadingDates.last?.timeIntervalSince1970 ?? 0
+        return "\(stateModel.displayedDate)-\(hidesTreatments)-\(usesLocalIOB)-\(usesLocalCOB)-\(therapyRevision)-\(latestGlucose)-\(scenePhase == .active)"
+    }
+
     // The badge and AGP share one selection so their clinical boundaries always agree.
     @State private var rangeMode = LandscapeTIRBadge.RangeMode.timeInRange
 
@@ -362,10 +389,28 @@ struct LandscapeChartView: View {
         .padding(.top, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ConstantsAppColors.background)
+        .task(id: therapyRequestKey) {
+            guard !hidesTreatments, scenePhase == .active, usesLocalIOB || usesLocalCOB else {
+                localTherapy = TherapyChartSeries()
+                localTherapyDate = nil
+                return
+            }
+            let date = stateModel.displayedDate
+            guard let end = Calendar.current.date(byAdding: .day, value: 1, to: date) else { return }
+            // Reuse Home's source resolution, visibility rules and cancellable history cache.
+            // Keep local display estimates out of the statistics/report snapshot.
+            let result = await TherapyMetricsManager.shared.chart(from: date, to: end.addingTimeInterval(-0.001))
+            guard !Task.isCancelled, date == stateModel.displayedDate else { return }
+            localTherapy = TherapyChartSeries(iob: usesLocalIOB ? result.iob : [], cob: usesLocalCOB ? result.cob : [])
+            localTherapyDate = date
+        }
+        .onReceive(NotificationCenter.default.publisher(for: TherapyMetricsManager.changed)) { _ in
+            if scenePhase == .active { therapyRevision &+= 1 }
+        }
     }
 
     @ViewBuilder private var chartContent: some View {
-        if stateModel.showsAIDCharts {
+        if !hidesTreatments && (stateModel.showsAIDCharts || !displayedLocalTherapy.iob.isEmpty || !displayedLocalTherapy.cob.isEmpty) {
             GeometryReader { geometry in
                 let availableWidth = validLandscapeDimension(
                     geometry.size.width - Layout.chartColumnSpacing
@@ -377,6 +422,9 @@ struct LandscapeChartView: View {
 
                     LandscapeLoopalyzerCharts(
                         snapshot: stateModel.loopalyzerSnapshot,
+                        localIOB: usesLocalIOB ? displayedLocalTherapy.iob : nil,
+                        localCOB: usesLocalCOB ? displayedLocalTherapy.cob : nil,
+                        showsBasal: stateModel.showsAIDCharts,
                         showsNowRule: Calendar.current.isDateInToday(stateModel.displayedDate)
                     )
                         .frame(width: availableWidth * (1 - Layout.agpColumnFraction))
@@ -552,7 +600,7 @@ struct LandscapeChartView: View {
 
     private var comparisonPeriodMenu: some View {
         HStack(spacing: presentation == .expandedIPad ? 8 : 6) {
-            Text(Texts_Common.landscapeComparingWithLast)
+            Text(Texts_Common.landscapeShowAGPChartData)
                 .foregroundStyle(comparisonPeriodColor)
                 .font(comparisonPeriodFont)
 
@@ -601,6 +649,30 @@ struct LandscapeChartView: View {
 
 }
 
+/// Keep the selected day when returning to the landscape chart or either iPad chart.
+struct LandscapeChartRefresh: ViewModifier {
+    let stateModel: LandscapeChartStateModel
+    let revision: Int
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var reloadOnReturn = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { reloadOnReturn = scenePhase == .background }
+            .onChange(of: revision) { _ in
+                guard scenePhase != .background, !reloadOnReturn else { return }
+                stateModel.refresh()
+            }
+            .onChange(of: scenePhase) { phase in
+                if phase == .background { reloadOnReturn = true }
+                guard phase == .active, reloadOnReturn else { return }
+
+                reloadOnReturn = false
+                stateModel.refresh(afterBackground: true)
+            }
+    }
+}
+
 /// Full-width AGP insight card used at the end of the iPad Home dashboard. It shares the same
 /// state model and chart renderer as the dedicated landscape view, without its Loopalyzer column.
 struct IPadHomeAGPView: View {
@@ -632,14 +704,15 @@ struct IPadHomeAGPView: View {
         .padding(8)
         .background(ConstantsAppColors.homePanelBackground)
         .clipShape(RoundedRectangle(cornerRadius: ConstantsHomeView.standardCornerRadius + 8, style: .continuous))
-        .onChange(of: refreshRevision) { _ in
-            stateModel.refresh()
-        }
+        .modifier(LandscapeChartRefresh(stateModel: stateModel, revision: refreshRevision))
     }
 }
 
 private struct LandscapeLoopalyzerCharts: View {
     let snapshot: StatisticsManager.LandscapeLoopalyzerSnapshot?
+    let localIOB: [TherapyChartPoint]?
+    let localCOB: [TherapyChartPoint]?
+    let showsBasal: Bool
     let showsNowRule: Bool
 
     private enum Layout {
@@ -649,17 +722,21 @@ private struct LandscapeLoopalyzerCharts: View {
 
     var body: some View {
         GeometryReader { geometry in
-            if let snapshot {
+            let count = (showsBasal ? 1 : 0) + (localIOB?.isEmpty == true ? 0 : 1) + (localCOB?.isEmpty == true ? 0 : 1)
+            if count > 0 {
                 LandscapeLoopalyzerChart(
-                    points: snapshot.points,
-                    insulinTreatmentMarkers: snapshot.insulinTreatmentMarkers,
-                    carbTreatmentMarkers: snapshot.carbTreatmentMarkers,
+                    points: snapshot?.points ?? [],
+                    insulinTreatmentMarkers: snapshot?.insulinTreatmentMarkers ?? [],
+                    carbTreatmentMarkers: snapshot?.carbTreatmentMarkers ?? [],
                     plotHeight: max(
                         44,
-                        (validLandscapeDimension(geometry.size.height) - Layout.chartChromeHeight) / 3
+                        (validLandscapeDimension(geometry.size.height) - Layout.chartChromeHeight * CGFloat(count) / 3) / CGFloat(count)
                     ),
                     chartSpacing: Layout.chartSpacing,
-                    showsNowRule: showsNowRule
+                    showsNowRule: showsNowRule,
+                    localIOB: localIOB,
+                    localCOB: localCOB,
+                    showsBasal: showsBasal
                 )
             }
         }

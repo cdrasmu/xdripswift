@@ -14,7 +14,9 @@ enum BluetoothPeripheralType: String, CaseIterable {
     case M5StickCType = "M5StickC"
     
     /// Libre 2
-    case Libre2Type = "Libre 2/2+ EU"
+    case Libre2Type = "Libre 2/2 Plus EU"
+    case Libre2Gen2Type = "Libre 2/2 Plus US/CA/AUS/LATAM"
+    case Libre3Type = "Libre 3/3 Plus"
     
     /// MiaoMiao
     case MiaoMiaoType = "MiaoMiao"
@@ -63,8 +65,11 @@ enum BluetoothPeripheralType: String, CaseIterable {
         case .MiaoMiaoType:
             return MiaoMiao(address: address, name: name, alias: nil, nsManagedObjectContext: nsManagedObjectContext)
             
-        case .Libre2Type:
-            return Libre2(address: address, name: name, alias: nil, nsManagedObjectContext: nsManagedObjectContext)
+        case .Libre3Type:
+            return Libre3(address: address, name: name, alias: nil, nsManagedObjectContext: nsManagedObjectContext)
+
+        case .Libre2Type, .Libre2Gen2Type:
+            return Libre2(address: address, name: name, alias: nil, nsManagedObjectContext: nsManagedObjectContext, type: self)
             
         case .Libre3HeartBeatType:
             return Libre2HeartBeat(address: address, name: name, alias: nil, nsManagedObjectContext: nsManagedObjectContext)
@@ -93,7 +98,7 @@ enum BluetoothPeripheralType: String, CaseIterable {
         case .M5StackType, .M5StickCType:
             return .M5Stack
             
-        case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .DexcomG7Type, .MedtrumTouchCareNanoType:
+        case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .Libre2Gen2Type, .Libre3Type, .DexcomG7Type, .MedtrumTouchCareNanoType:
             return .CGM
 
         case .Libre3HeartBeatType, .DexcomG7HeartBeatType, .OmniPodHeartBeatType:
@@ -203,7 +208,7 @@ enum BluetoothPeripheralType: String, CaseIterable {
         
         switch self {
             
-        case .Libre2Type:
+        case .Libre2Type, .Libre2Gen2Type:
             return true
             
         default:

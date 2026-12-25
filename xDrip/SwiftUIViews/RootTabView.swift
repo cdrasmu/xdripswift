@@ -85,6 +85,7 @@ struct RootTabDependencies {
     let sensorNoiseManager: SensorNoiseManager
     let sensorHealthIssueManager: SensorHealthIssueManager
     let bluetoothPeripheralManager: BluetoothPeripheralManaging
+    let watchManager: WatchManager?
     let soundPlayer: SoundPlayer
     let nightscoutSyncManager: NightscoutSyncManager
     let rootHomeStateModel: RootHomeStateModel
@@ -96,6 +97,7 @@ struct RootTabDependencies {
     let submitCalibration: (CalibrationSubmission) -> String?
     let updateScreenLock: (Bool, Bool) -> Bool
     let selectedFollowerActions: SelectedFollowerActions
+    let dexcomShareUploadActions: DexcomShareUploadActions
 
     /// Cancels either screen-lock mode without accidentally enabling it when it is already off.
     func cancelScreenLock() {
@@ -278,6 +280,7 @@ struct RootTabDependencies {
         sensorNoiseManager: SensorNoiseManager,
         sensorHealthIssueManager: SensorHealthIssueManager,
         bluetoothPeripheralManager: BluetoothPeripheralManaging,
+        watchManager: WatchManager?,
         soundPlayer: SoundPlayer,
         nightscoutSyncManager: NightscoutSyncManager,
         rootHomeStateModel: RootHomeStateModel,
@@ -289,6 +292,7 @@ struct RootTabDependencies {
         submitCalibration: @escaping (CalibrationSubmission) -> String?,
         updateScreenLock: @escaping (Bool, Bool) -> Bool,
         selectedFollowerActions: SelectedFollowerActions,
+        dexcomShareUploadActions: DexcomShareUploadActions,
         sensorProvider: ActiveSensorProviding
     ) {
         self.sensorProvider = sensorProvider
@@ -303,6 +307,7 @@ struct RootTabDependencies {
             sensorNoiseManager: sensorNoiseManager,
             sensorHealthIssueManager: sensorHealthIssueManager,
             bluetoothPeripheralManager: bluetoothPeripheralManager,
+            watchManager: watchManager,
             soundPlayer: soundPlayer,
             nightscoutSyncManager: nightscoutSyncManager,
             rootHomeStateModel: rootHomeStateModel,
@@ -313,7 +318,8 @@ struct RootTabDependencies {
             stopSensor: stopSensor,
             submitCalibration: submitCalibration,
             updateScreenLock: updateScreenLock,
-            selectedFollowerActions: selectedFollowerActions
+            selectedFollowerActions: selectedFollowerActions,
+            dexcomShareUploadActions: dexcomShareUploadActions
         )
     }
 }
@@ -332,6 +338,8 @@ struct RootTabView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var stateModel: RootTabStateModel
+    @StateObject private var novoPenDevices = NovoPenDevicesModel()
+    @StateObject private var careSens = CareSensDual()
     @State private var selectedTab = Tab.home
     @State private var bluetoothDetailNavigationRequest = 0
 
@@ -399,8 +407,18 @@ struct RootTabView: View {
 
             updateSupportedOrientations(for: selectedTab)
         }
+        .task(id: stateModel.dependencies.map { ObjectIdentifier($0.coreDataManager) }) {
+            if let dependencies = stateModel.dependencies {
+                careSens.configure(coreDataManager: dependencies.coreDataManager, foreground: scenePhase != .background)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .careSensReadingsImported)) { _ in
+            stateModel.dependencies?.rootHomeStateModel.refreshChartAfterMeterImport()
+        }
         .onChange(of: scenePhase) { scenePhase in
+            if scenePhase == .background { careSens.setForeground(false) }
             if scenePhase == .active {
+                careSens.setForeground(true)
                 updateSupportedOrientations(for: selectedTab)
             }
         }
@@ -504,7 +522,7 @@ struct RootTabView: View {
 
                     tabContent { dependencies in
                         NavigationStack {
-                            TreatmentsView(coreDataManager: dependencies.coreDataManager)
+                            TreatmentsView(coreDataManager: dependencies.coreDataManager, novoPenDevices: novoPenDevices)
                         }
                         .tint(ConstantsAppColors.navigationTint)
                     }
@@ -534,7 +552,10 @@ struct RootTabView: View {
                         BluetoothPeripheralsNavigationView(
                             coreDataManager: dependencies.coreDataManager,
                             bluetoothPeripheralManager: dependencies.bluetoothPeripheralManager,
+                            watchManager: dependencies.watchManager,
                             sensorProvider: stateModel.sensorProvider,
+                            novoPenDevices: novoPenDevices,
+                            careSens: careSens,
                             sensorHealthDetailRequest: bluetoothDetailNavigationRequest
                         )
                     }
@@ -551,6 +572,7 @@ struct RootTabView: View {
                             coreDataManager: dependencies.coreDataManager,
                             soundPlayer: dependencies.soundPlayer,
                             selectedFollowerActions: dependencies.selectedFollowerActions,
+                            dexcomShareUploadActions: dependencies.dexcomShareUploadActions,
                             incomingBackupRequest: stateModel.incomingBackupRequest,
                             consumeIncomingBackup: stateModel.consumeIncomingBackup
                         )
@@ -960,11 +982,7 @@ private struct RootHomeLandscapeChartView: View {
 
     var body: some View {
         LandscapeChartView(stateModel: stateModel)
-            .onChange(of: refreshRevision) { _ in
-                // A long-lived landscape presentation must replace both its chart snapshot and its
-                // selected-day statistics when Home reports that persisted glucose has changed.
-                stateModel.refresh()
-            }
+            .modifier(LandscapeChartRefresh(stateModel: stateModel, revision: refreshRevision))
     }
 }
 

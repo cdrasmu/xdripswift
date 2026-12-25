@@ -1,1 +1,167 @@
 
+
+// Direct to Watch status and pairing guidance
+"directWatchTitle" = "Direct to Watch";
+"directWatchActivationAdvice" = "To receive readings using Direct to Watch collection, the %@ Watch app must be open on your Apple Watch. Even then collection is not guaranteed every cycle. Use with caution.";
+"directWatchNoConnection" = "No Connection Added";
+"directWatchSuspended" = "Collection suspended";
+"directWatchWaiting" = "Waiting for Watch reading";
+"directWatchCollecting" = "Collecting";
+"directWatchOverdue" = "Reading overdue";
+"directWatchDiagnosis" = "Diagnosis";
+"directWatchAdded" = "Watch connection added";
+"directWatchReady" = "Ready";
+"directWatchPairingGuidance" = "Scroll down to the Direct to Watch screen on the Watch and accept the Bluetooth pairing request if this is the first time you're adding this transmitter.\n\nAllow up to five minutes for the transmitter to connect.";
+
+// Direct to Watch collection control
+"directWatchPausedShort" = "Paused";
+"directWatchPaused" = "Watch collection paused";
+"directWatchPause" = "Pause Collection";
+"directWatchResume" = "Resume Collection";
+"directWatchPausedSinceFormat" = "Since %@";
+"directWatchConnecting" = "Waiting…";
+"directWatchCollectedReadings" = "Collected Readings";
+"directWatchReadingGapFormat" = "(%dm %ds)";
+"directWatchNoCollectedReadings" = "No Watch readings collected yet";
+
+"directWatchSessionStarted" = "Started at %@";
+"directWatchSessionResumed" = "Resumed at %@";
+"directWatchSessionPaused" = "Paused at %@";
+"directWatchSessionEnded" = "Ended at %@";
+
+// Direct to Watch setup and diagnosis
+"directWatchBluetoothSlot" = "Bluetooth slot";
+"directWatchCancel" = "Cancel";
+"directWatchTestingLogs" = "Testing and Logs";
+"directWatchAddConnection" = "Add Watch connection";
+"directWatchRemoveConnection" = "Remove Watch connection";
+"directWatchMedicalSlot" = "Medical device slot";
+"directWatchWatchSlot" = "Watch slot";
+"directWatchConfirmUnusedSlot" = "Slot unused: add Watch";
+"directWatchSlotMedical" = "Slot 1 (Medical device)";
+"directWatchSlotMobile" = "Slot 2 (Mobile app)";
+"directWatchSlotWatch" = "Slot 3 (Watch)";
+"directWatchSlotAnubis" = "Slot 3 (Anubis extra)";
+"directWatchUsedWatch" = "Used by this Watch";
+"directWatchUsedPhone" = "Used by this iPhone";
+"directWatchSlotMedicalDetail" = "Only if no pump or receiver uses it";
+"directWatchSlotMobileDetail" = "Only if no other phone app uses it";
+"directWatchRecommendedWatch" = "Recommended for the Watch";
+"directWatchRecommendedTransmitter" = "Recommended for this transmitter";
+"directWatchAnubisOnly" = "Anubis transmitters only";
+"directWatchWatchStatus" = "Watch status";
+"directWatchTestingDiagnosis" = "Testing and diagnosis";
+"directWatchPausePhone" = "Disable iPhone Collection";
+"directWatchForTesting" = "For testing Watch collection";
+"directWatchGetLogs" = "Get Watch logs";
+"directWatchShareLogs" = "Share Watch logs";
+"directWatchPending" = "Pending";
+"directWatchReceivedFormat" = "Received %@";
+"directWatchSelectedFormat" = "%@, selected";
+"directWatchIntro" = "Your Watch can collect readings directly when your iPhone is away. Sensor controls stay on your iPhone.";
+"directWatchBackgroundAdvice" = "Background collection depends on watchOS. Test it on your Watch before relying on it away from your iPhone.";
+"directWatchSeparateSlots" = "The Watch and iPhone need separate slots. Slot 1 may interrupt a pump or receiver already using it.";
+"directWatchNativeRequired" = "Direct Watch collection requires native calculated glucose on this iPhone.";
+"directWatchStartSensor" = "Start a sensor on this iPhone before adding the Watch connection.";
+"directWatchNoSlot" = "No compatible slot is available for the Watch.";
+"directWatchMedicalWarning" = "The Watch will use slot 1, normally used by a pump or receiver. Do not add this connection if a pump, receiver or other medical device uses this slot. Adding the Watch could interrupt that device’s glucose connection.";
+"directWatchWatchSlotWarning" = "The Watch will use slot 3. Do not add this connection if another smartwatch is already paired to this sensor. Adding this Watch could interrupt its glucose connection.";
+"directWatchSlotConflict" = "This slot is assigned to the Watch. Remove the Watch connection before assigning it to the iPhone.";
+"directWatchOpenForStatus" = "Open %@ on the Watch to receive its status.";
+"directWatchCheckInstalled" = "If this status stays stale, check that the app appears under Installed on Apple Watch in the iPhone’s Watch app.";
+"directWatchMasterRequired" = "iPhone must be in master mode.";
+"directWatchG6Mismatch" = "Configured G6 is not the active iPhone transmitter.";
+"directWatchG7Mismatch" = "Configured G7-family sensor is not the active iPhone transmitter.";
+"directWatchPrimaryRequired" = "Direct Watch collection requires a primary G7-family iPhone connection.";
+"directWatchNativeG6Required" = "Enable native G6 glucose on the iPhone.";
+"directWatchPairingCodeRequired" = "A four-digit sensor code is required for Watch pairing.";
+"directWatchSlotsConflict" = "Watch and iPhone Bluetooth slots conflict.";
+"directWatchAnubisRequired" = "Slot 3 requires an Anubis transmitter.";
+"directWatchNoActiveSensor" = "No active sensor on the iPhone.";
+
+/* Direct to Watch action feedback. */
+"directWatchTryAgain" = "Try again";
+"directWatchRequestQueued" = "Request queued";
+"directWatchLastLogsReceived" = "Last received";
+"directWatchWaitingForLogs" = "Waiting for new logs…";
+"directWatchLogsFailed" = "Could not get logs. Try again.";
+
+/* Watch diagnostic log actions and receipt time. */
+"directWatchLogs" = "Watch Logs";
+
+"directWatchPhoneCollectionAdvice" = "Disable iPhone Collection stops Bluetooth readings from this transmitter on the iPhone so you can test Watch-only collection.";
+"directWatchBlockPhoneSync" = "Disable Watch Sync";
+"directWatchUploadReadings" = "Upload Readings";
+"directWatchBlockPhoneSyncAdvice" = "Disable Watch Sync will stop syncing Watch readings back to the iPhone so you can test uploading from the Watch if this feature is enabled.";
+"directWatchCloudUpload" = "Allow cloud upload";
+"directWatchCloudUploadAdvice" = "When enabled, the Watch will attempt to upload readings to each configured cloud service when an internet connection is available.";
+
+// Direct to Watch setup, handoff and status
+"directWatchBluetoothUnavailable" = "Bluetooth unavailable";
+"directWatchLastReportedFormat" = "Last reported %@";
+"directWatchConnectionReportStale" = "Watch connection status is stale.";
+"directWatchWatchIsCurrentlyCollector" = "Watch is collecting";
+"directWatchPhoneIsCurrentlyCollector" = "iPhone is collecting";
+"directWatchLinkConnecting" = "Connecting...";
+"directWatchLinkNotScanning" = "Not Scanning";
+"directWatchLinkScanning" = "Scanning...";
+"directWatchLinkReconnecting" = "Reconnecting...";
+"directWatchCollectingOnWatch" = "Collecting on Watch";
+"directWatchWatchReadingOverdue" = "Watch reading overdue";
+"directWatchConnectionQueued" = "Watch connection queued";
+"directWatchQueuedConnectionAdvice" = "Open xDrip4iOS on your Watch to finish setup. Your iPhone keeps collecting.";
+"directWatchAddConnectionUnconfirmed" = "Couldn’t add the Watch connection. Open xDrip4iOS on your Watch and try again.";
+"directWatchStandbyRemovalUnconfirmed" = "Watch removal could not be confirmed. Open the Watch app and try again.";
+"directWatchSwitchToWatch" = "Switch to Watch";
+"directWatchHandoffRetry" = "Retry Switch to Watch";
+"directWatchHandoffPending" = "Switching to Watch…";
+"directWatchWatchHandoffAccepted" = "Watch handoff accepted";
+"directWatchSwitchToPhone" = "Switch to iPhone";
+"directWatchSwitchToPhoneForConnection" = "To collect on this iPhone, choose Switch to iPhone in Direct to Watch.";
+"directWatchSwitchBackBeforeConnecting" = "In Direct to Watch, switch collection to iPhone before changing the sensor connection.";
+"directWatchSwitchBackBeforeChangingAlgorithm" = "In Direct to Watch, switch collection to iPhone before changing the algorithm.";
+"directWatchRetryReturnConfirmation" = "Retry confirmation";
+"directWatchReturnUnconfirmed" = "Return to iPhone could not be confirmed. Retry when the Watch is reachable.";
+"directWatchReturningToPhone" = "Switching to iPhone…";
+"directWatchReturnConfirmationPending" = "Returned to iPhone, Watch confirmation pending";
+"directWatchReturnedToPhone" = "Returned to iPhone";
+"directWatchWatchRevocationPending" = "Watch revocation pending";
+"directWatchHandoffUnconfirmed" = "The switch could not be confirmed. Retry with both devices reachable.";
+"directWatchHandoffRequiresNativeAlgorithm" = "Set Algorithm Type to Native Algorithm on the iPhone to collect on Watch.";
+"directWatchBGAdjustmentsLocked" = "BG Adjustments are disabled whilst the Watch is collecting readings";
+"directWatchHandoffWatchAdjustmentUnavailable" = "The Watch could not confirm the BG Adjustment. Check the Watch app version and your BG Adjustments before switching.";
+"directWatchAddWatchConnectionAdvice" = "Your iPhone keeps collecting until you tap Switch to Watch.";
+"directWatchWaitingForSensorReading" = "Waiting for sensor reading";
+"directWatchWaitForPhoneReading" = "Wait for a reading from this sensor on your iPhone before testing Watch collection.";
+"directWatchWaitForPhoneSensor" = "Wait for the iPhone to connect to the active sensor before switching collection.";
+"directWatchCancelQueuedSwitch" = "Cancel switch";
+"directWatchQueuedSwitchAdvice" = "Switch queued. Open xDrip4iOS on your Watch and keep its screen awake until the switch finishes.";
+"directWatchOpenWatchForHandoff" = "The switch starts when your Watch is reachable. Keep xDrip4iOS open on your Watch with the screen awake until it finishes.";
+"directWatchCheckWatchForStandby" = "Check that your Watch is paired and its xDrip4iOS app is installed.";
+"directWatchChecking" = "Checking";
+
+// Libre 2 setup and diagnostics
+"Add Libre 2 Type" = "Add Libre 2 Type";
+"Canada / Australia" = "Canada / Australia";
+"Connect a running sensor" = "Connect a running sensor";
+"Connect sensor" = "Connect sensor";
+"Could not confirm the sensor started. Scan it again to check its state." = "Could not confirm the sensor started. Scan it again to check its state.";
+"Europe" = "Europe";
+"If you started the sensor with the Libre app, disable Bluetooth for that app in iPhone Settings." = "If you started the sensor with the Libre app, disable Bluetooth for that app in iPhone Settings.";
+"Latin American variant" = "Latin American variant";
+"Libre 2 / 2 Plus" = "Libre 2 / 2 Plus";
+"Libre 2 pairing could not be saved or read. Unlock the iPhone and scan again." = "Libre 2 pairing could not be saved or read. Unlock the iPhone and scan again.";
+"Rest of World" = "Rest of World";
+"Scan a freshly applied sensor to start its wear period and warm-up." = "Scan a freshly applied sensor to start its wear period and warm-up.";
+"Scan the sensor to connect and keep its existing start time." = "Scan the sensor to connect and keep its existing start time.";
+"Security generation" = "Security generation";
+"Sensor region" = "Sensor region";
+"Sensor started. Scan again to finish connecting." = "Sensor started. Scan again to finish connecting.";
+"The Libre 2 sensor data could not be verified. Scan again." = "The Libre 2 sensor data could not be verified. Scan again.";
+"This Libre 2 sensor already has a Bluetooth entry. Remove that entry before adding it again." = "This Libre 2 sensor already has a Bluetooth entry. Remove that entry before adding it again.";
+"This Libre 2 sensor uses an unsupported security variant." = "This Libre 2 sensor uses an unsupported security variant.";
+"This is a different sensor. Use Add CGM to pair a replacement." = "This is a different sensor. Use Add CGM to pair a replacement.";
+"This sensor is already started." = "This sensor is already started.";
+"This sensor is not a supported Libre 2 or Libre 2 Plus." = "This sensor is not a supported Libre 2 or Libre 2 Plus.";
+"United States" = "United States";
+"Variant reported in Russia" = "Variant reported in Russia";
